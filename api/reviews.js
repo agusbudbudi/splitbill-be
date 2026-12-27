@@ -301,8 +301,12 @@ async function getReviews(event, headers, isPublicRequest = false) {
   const limitNum = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
   const skip = (pageNum - 1) * limitNum;
 
+  const reviewsQuery = Review.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
+  // Landing cards show the reviewer's profile photo (Google image), if any
+  if (isPublicRequest) reviewsQuery.populate("userId", "image");
+
   let [reviews, totalItems] = await Promise.all([
-    Review.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+    reviewsQuery,
     Review.countDocuments(query),
   ]);
 
@@ -312,6 +316,9 @@ async function getReviews(event, headers, isPublicRequest = false) {
       delete reviewObj.contactPermission;
       delete reviewObj.email;
       delete reviewObj.phone;
+      // Expose only the photo URL, not the user's id
+      reviewObj.avatarUrl = reviewObj.userId?.image || null;
+      delete reviewObj.userId;
       return reviewObj;
     });
   }

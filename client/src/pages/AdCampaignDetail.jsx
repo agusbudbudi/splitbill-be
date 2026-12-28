@@ -7,10 +7,9 @@ import {
   Youtube,
   Video,
   Image as ImageIcon,
-  Eye,
-  EyeOff,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import AdPhonePreview from "../components/AdPhonePreview";
 import {
   Card,
   CardBody,
@@ -33,20 +32,6 @@ function slugify(text) {
 
 function isYouTubeUrl(url) {
   return url && (url.includes("youtube.com") || url.includes("youtu.be"));
-}
-
-function getYouTubeEmbedUrl(url) {
-  try {
-    let videoId = null;
-    if (url.includes("youtu.be/")) {
-      videoId = url.split("youtu.be/")[1].split("?")[0];
-    } else {
-      videoId = new URL(url).searchParams.get("v");
-    }
-    return videoId ? `https://www.youtube.com/embed/${videoId}` : null;
-  } catch {
-    return null;
-  }
 }
 
 // ─── component ───────────────────────────────────────────────────────────────
@@ -82,7 +67,6 @@ export default function AdCampaignDetail() {
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [slugLocked, setSlugLocked] = useState(isEdit);
-  const [previewVisible, setPreviewVisible] = useState(true);
 
   // Load existing data for edit mode
   useEffect(() => {
@@ -191,59 +175,6 @@ export default function AdCampaignDetail() {
     } finally {
       setSaving(false);
     }
-  };
-
-  // ─── Media preview renderer ───────────────────────────────────────────────
-  const renderPreview = () => {
-    if (!form.mediaUrl) {
-      return (
-        <div className="flex flex-col items-center gap-2 text-muted-foreground py-12">
-          {form.mediaType === "video" ? (
-            <Video className="h-10 w-10 opacity-30" />
-          ) : (
-            <ImageIcon className="h-10 w-10 opacity-30" />
-          )}
-          <span className="text-xs">Masukkan Media URL untuk preview</span>
-        </div>
-      );
-    }
-
-    if (isYouTubeUrl(form.mediaUrl)) {
-      const embedUrl = getYouTubeEmbedUrl(form.mediaUrl);
-      if (embedUrl) {
-        return (
-          <iframe
-            src={embedUrl}
-            className="w-full aspect-video rounded-xs"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-            title="YouTube preview"
-          />
-        );
-      }
-    }
-
-    if (form.mediaType === "video") {
-      return (
-        <video
-          src={form.mediaUrl}
-          controls
-          className="w-full rounded-xs max-h-80"
-          preload="metadata"
-        />
-      );
-    }
-
-    return (
-      <img
-        src={form.mediaUrl}
-        alt="Preview"
-        className="w-full rounded-xs max-h-80 object-contain"
-        onError={(e) => {
-          e.target.style.display = "none";
-        }}
-      />
-    );
   };
 
   if (loading) {
@@ -503,28 +434,17 @@ export default function AdCampaignDetail() {
         </Card>
 
         {/* ── Preview Panel ─────────────────────────────────────── */}
-        <div className="lg:col-span-2 space-y-4">
+        <div className="lg:col-span-2 space-y-4 lg:sticky lg:top-4 lg:self-start">
           <Card>
-            <div
-              className="flex items-center justify-between px-4 py-3"
-              style={{ borderBottom: "1px solid var(--border)" }}
-            >
-              <p className="text-sm font-semibold text-foreground">Preview Media</p>
-              <button
-                onClick={() => setPreviewVisible((v) => !v)}
-                className="text-muted-foreground hover:text-foreground transition-colors"
-                title="Toggle preview"
-              >
-                {previewVisible ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-            {previewVisible && (
-              <CardBody className="pt-3">{renderPreview()}</CardBody>
-            )}
+            <CardBody className="space-y-3">
+              <div>
+                <p className="text-sm font-semibold text-foreground">Preview Live</p>
+                <p className="text-xs text-muted-foreground">
+                  Tampilan persis seperti di HP user non-VIP. Cek posisi media terhadap tray.
+                </p>
+              </div>
+              <AdPhonePreview ad={form} topOffset={140} />
+            </CardBody>
           </Card>
 
           {/* Ad info summary */}

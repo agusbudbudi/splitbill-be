@@ -321,6 +321,10 @@ export async function handler(event, context) {
     }
 
     if (resource === "ad-campaigns") {
+      if (subresource === "reorder" && rest.length === 0) {
+        const { handleReorder } = await import("../../api/reorder.js");
+        return handleReorder(event, "ad-campaigns");
+      }
       if (!subresource && rest.length === 0) {
         const { handleAdCampaigns } = await import("../../api/ad-campaigns.js");
         return handleAdCampaigns(event, context);
@@ -332,6 +336,10 @@ export async function handler(event, context) {
     }
 
     if (resource === "entry-points") {
+      if (subresource === "reorder" && rest.length === 0) {
+        const { handleReorder } = await import("../../api/reorder.js");
+        return handleReorder(event, "entry-points");
+      }
       if (!subresource && rest.length === 0) {
         const { handleEntryPoints } = await import("../../api/entry-points.js");
         return handleEntryPoints(event, context);

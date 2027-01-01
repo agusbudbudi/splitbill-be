@@ -9,6 +9,7 @@ import {
 import { getQueryParams, parseJsonBody } from "../lib/parsers.js";
 import { HttpError, toHttpError } from "../lib/errors.js";
 import { revalidateWeb } from "../lib/revalidateWeb.js";
+import { assertPublicThumbnail } from "../lib/blogThumbnail.js";
 
 // Every web blog list (/blog, category, tag, related posts, sitemap) reads one
 // snapshot cached under this tag, so a save refreshes them all at once.
@@ -145,6 +146,8 @@ async function createBlog(event, headers) {
     canonicalUrl,
     status = "draft",
   } = body;
+
+  assertPublicThumbnail(thumbnail);
 
   if (!title || !title.trim()) {
     throw new HttpError(400, "Title is required");

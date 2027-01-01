@@ -15,17 +15,24 @@ import {
   validateRequestSize,
 } from "../lib/middleware/requestValidator.js";
 import { getLandingAssetsStore } from "../lib/blobStore.js";
-import { optimizeLandingImage, optimizeOgImage } from "../lib/imageOptimizer.js";
+import { optimizeBlogThumbnail, optimizeLandingImage, optimizeOgImage } from "../lib/imageOptimizer.js";
 
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const ASSET_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webp|jpg)$/;
 const CONTENT_TYPES = { webp: "image/webp", jpg: "image/jpeg" };
+// Unknown variants fall back to the default WebP
+const VARIANTS = {
+  default: { optimize: optimizeLandingImage, ext: "webp" },
+  og: { optimize: optimizeOgImage, ext: "jpg" },
+  blog: { optimize: optimizeBlogThumbnail, ext: "jpg" },
+};
 
 /**
  * POST /api/landing-assets — admin
  * Body: { mime_type, base64Image, variant? }
- * variant "og" crops to a 1200×630 JPEG for social share previews; default is
- * a resized WebP.
+ * variant "og" crops to a 1200×630 JPEG for social share previews; "blog"
+ * resizes to at most 1600px wide as JPEG, aspect kept, for blog thumbnails; default is a resized
+ * WebP.
  * Stores the result in Netlify Blobs and returns its site-relative URL
  * (the web resolves it against the API origin), plus its pixel size so
  * next/image can reserve space and avoid layout shift.
@@ -53,18 +60,18 @@ export async function handleUploadLandingAsset(event) {
     validateMimeType(payload?.mime_type, ALLOWED_MIME_TYPES);
     validateBase64ImageSize(payload?.base64Image);
 
-    const isOg = payload?.variant === "og";
+    const variant = VARIANTS[payload?.variant] || VARIANTS.default;
     const input = Buffer.from(payload.base64Image, "base64");
     let optimized;
     try {
-      optimized = isOg ? await optimizeOgImage(input) : await optimizeLandingImage(input);
+      optimized = await variant.optimize(input);
     } catch (sharpErr) {
       if (sharpErr instanceof HttpError) throw sharpErr;
       // Corrupt/truncated files or non-image bytes behind an image MIME type
       console.error("Landing asset could not be decoded:", sharpErr);
       throw new HttpError(400, "File gambar rusak atau formatnya tidak didukung");
     }
-    const key = `${crypto.randomUUID()}.${isOg ? "jpg" : "webp"}`;
+    const key = `${crypto.randomUUID()}.${variant.ext}`;
 
     await getLandingAssetsStore().set(key, optimized.buffer, {
       metadata: { mimeType: optimized.mimeType, width: optimized.width, height: optimized.height },

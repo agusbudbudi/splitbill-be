@@ -54,3 +54,12 @@ export const compressImage = (file, maxWidth = 1080, quality = 0.8, alphaType = 
     reader.onerror = (error) => reject(error);
   });
 };
+
+/** Reads a File or Blob as a data URL ("data:<mime>;base64,..."). */
+export const readAsDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });

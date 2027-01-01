@@ -15,7 +15,7 @@ import {
   ToggleRight,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { compressImage } from "../lib/imageUtils";
+import { compressImage, readAsDataUrl } from "../lib/imageUtils";
 import {
   LANDING_ICON_MAP,
   LANDING_TONES,
@@ -104,15 +104,6 @@ function move(list, index, direction) {
   const copy = [...list];
   [copy[index], copy[target]] = [copy[target], copy[index]];
   return copy;
-}
-
-function readAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 // ── Field components ────────────────────────────────────────────────────────

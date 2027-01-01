@@ -26,9 +26,13 @@ import {
   Minus,
   Unlink,
   ExternalLink,
+  Upload,
+  Sparkles,
+  AlertTriangle,
 } from "lucide-react";
 import { Button, BackButton, Spinner, useToast, Badge } from "../components/ui";
 import { apiFetch } from "../lib/api";
+import { compressImage, readAsDataUrl } from "../lib/imageUtils";
 
 // ─── Slug Generator ───────────────────────────────────────────────────────────
 function toSlug(str) {
@@ -204,6 +208,223 @@ function Field({ label, hint, children, counter }) {
       </div>
       {children}
       {hint && <p className="text-[10px] text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+// ─── Thumbnail Upload ─────────────────────────────────────────────────────────
+const THUMB_TYPES = ["image/jpeg", "image/png", "image/webp"];
+// The API takes base64 JSON up to ~4MB; bigger files are shrunk in the browser
+// first (the server re-encodes anyway, so this only has to get under the cap)
+const THUMB_COMPRESS_ABOVE = 2.5 * 1024 * 1024;
+const THUMB_MAX_UPLOAD = 4 * 1024 * 1024;
+const LANDING_ASSET_PATH = "/api/landing-assets/";
+// Host the stored thumbnail URL points at. Same origin in production (the
+// admin is served by the API); override when running the admin against a
+// remote API through the dev proxy, so saved URLs never point at localhost.
+const ASSET_ORIGIN = import.meta.env.VITE_PUBLIC_API_ORIGIN || window.location.origin;
+// Uploads from a local admin land in the local Blobs sandbox: they preview
+// fine but exist only on that machine (the API refuses to save them)
+const IS_LOCAL_UPLOAD = ["localhost", "127.0.0.1"].includes(new URL(ASSET_ORIGIN).hostname);
+// The web's blog cards crop thumbnails to 16:9; allow a little slack
+const CARD_RATIO = 16 / 9;
+
+const formatKb = (bytes) => `${Math.round(bytes / 1024)} KB`;
+const isUploadedAsset = (url) => {
+  try {
+    return new URL(url, window.location.origin).pathname.startsWith(LANDING_ASSET_PATH);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Thumbnail picker: upload a file (button or drag and drop) or paste a URL.
+ * Uploads go through /api/landing-assets with variant "blog": resized to at
+ * most 1600px wide and re-encoded as JPEG, aspect kept. "Optimalkan" does the
+ * same for a thumbnail that's still a big file on another host.
+ */
+function ThumbnailField({ value, onChange }) {
+  const { toast } = useToast();
+  const fileRef = useRef(null);
+  const [busy, setBusy] = useState(null); // "upload" | "optimize" | null
+  const [dragOver, setDragOver] = useState(false);
+  const [result, setResult] = useState(null); // { width, height, size, before }
+  const [natural, setNatural] = useState(null); // preview's pixel size
+
+  const upload = async (file, mode) => {
+    if (!file) return;
+    if (!THUMB_TYPES.includes(file.type)) {
+      toast({ message: "Format harus JPG, PNG, atau WebP", type: "warning" });
+      return;
+    }
+    setBusy(mode);
+    try {
+      const dataUrl =
+        file.size > THUMB_COMPRESS_ABOVE
+          ? await compressImage(file, 2400, 0.9, "image/webp")
+          : await readAsDataUrl(file);
+      const [, mimeType, base64Image] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
+      if (((base64Image || "").length * 3) / 4 > THUMB_MAX_UPLOAD) {
+        toast({ message: "Gambar terlalu besar (maks 4MB). Perkecil resolusinya dulu.", type: "warning" });
+        return;
+      }
+      const res = await apiFetch("/api/landing-assets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mime_type: mimeType, base64Image, variant: "blog" }),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        toast({ message: json.error || "Upload gagal", type: "error" });
+        return;
+      }
+      // Absolute: the web renders blog thumbnails as-is and uses them for og:image
+      onChange(`${ASSET_ORIGIN}${json.data.url}`);
+      setResult({ width: json.data.width, height: json.data.height, size: json.data.size, before: file.size });
+      toast({
+        message: `Thumbnail dioptimalkan: ${formatKb(file.size)} jadi ${formatKb(json.data.size)}. Klik Simpan atau Publish untuk menayangkan.`,
+        type: "success",
+      });
+    } catch {
+      toast({ message: "Upload gagal. Coba lagi.", type: "error" });
+    } finally {
+      setBusy(null);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  // Re-encode the current external thumbnail (e.g. an 800KB PNG on Vercel Blob)
+  const optimizeCurrent = async () => {
+    setBusy("optimize");
+    try {
+      const res = await fetch(value);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const name = value.split("/").pop()?.split("?")[0] || "thumbnail";
+      await upload(new File([blob], name, { type: blob.type }), "optimize");
+    } catch {
+      setBusy(null);
+      toast({ message: "Gambar dari URL ini gak bisa diambil. Download lalu upload manual.", type: "warning" });
+    }
+  };
+
+  const ratio = natural ? natural.width / natural.height : null;
+  const offRatio = ratio && Math.abs(ratio - CARD_RATIO) / CARD_RATIO > 0.03;
+
+  return (
+    <div className="space-y-3">
+      {IS_LOCAL_UPLOAD && (
+        <p className="flex items-start gap-1.5 rounded-xs bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
+          <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+          Mode lokal: gambar yang diupload di sini hanya tersimpan di komputer ini dan gak bisa dipakai untuk artikel.
+        </p>
+      )}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          upload(e.dataTransfer.files?.[0], "upload");
+        }}
+        className={`relative rounded-sm overflow-hidden border bg-muted aspect-[16/9] flex items-center justify-center transition-colors ${
+          dragOver ? "border-primary ring-2 ring-primary/30" : "border-border border-dashed"
+        }`}
+      >
+        {value ? (
+          <img
+            key={value}
+            src={value}
+            alt="Thumbnail preview"
+            className="w-full h-full object-cover"
+            onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+            onError={() => setNatural(null)}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="flex flex-col items-center gap-1 text-xs text-muted-foreground"
+          >
+            <Upload className="h-5 w-5" />
+            Tarik gambar ke sini atau klik untuk upload
+          </button>
+        )}
+        {busy && (
+          <div className="absolute inset-0 bg-white/70 flex items-center justify-center gap-2 text-xs font-semibold text-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {busy === "optimize" ? "Mengoptimalkan..." : "Mengupload..."}
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<Upload className="h-3.5 w-3.5" />}
+          loading={busy === "upload"}
+          disabled={!!busy}
+          onClick={() => fileRef.current?.click()}
+        >
+          {value ? "Ganti gambar" : "Upload gambar"}
+        </Button>
+        {value && !isUploadedAsset(value) && (
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<Sparkles className="h-3.5 w-3.5" />}
+            loading={busy === "optimize"}
+            disabled={!!busy}
+            onClick={optimizeCurrent}
+          >
+            Optimalkan
+          </Button>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept={THUMB_TYPES.join(",")}
+          className="hidden"
+          onChange={(e) => upload(e.target.files?.[0], "upload")}
+        />
+      </div>
+
+      {result && (
+        <p className="text-[11px] text-muted-foreground">
+          {result.width}×{result.height}px · {formatKb(result.size)}
+          {result.before > result.size && ` (dari ${formatKb(result.before)}, hemat ${Math.round((1 - result.size / result.before) * 100)}%)`}
+        </p>
+      )}
+      {!result && natural && (
+        <p className="text-[11px] text-muted-foreground">
+          {natural.width}×{natural.height}px
+          {!isUploadedAsset(value) && " · belum dioptimalkan"}
+        </p>
+      )}
+      {offRatio && (
+        <p className="flex items-start gap-1.5 text-[11px] text-amber-700">
+          <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+          Rasio gambar bukan 16:9. Di kartu blog, bagian atas/bawah atau kiri/kanan akan terpotong. Di halaman artikel tetap utuh.
+        </p>
+      )}
+
+      <Field label="Atau tempel URL" hint="JPG, PNG, atau WebP. Upload otomatis diperkecil ke lebar maks 1600px dan dikompres.">
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => {
+            setResult(null);
+            onChange(e.target.value);
+          }}
+          placeholder="https://example.com/gambar.jpg"
+          className="w-full rounded-xs border border-border px-3 py-2 text-sm text-foreground bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+        />
+      </Field>
     </div>
   );
 }
@@ -528,28 +749,10 @@ export default function BlogDetail() {
           <div className="bg-white border border-border rounded-sm p-5 space-y-4">
             <SectionLabel icon={ImageIcon} label="Thumbnail" />
 
-            <Field label="URL Thumbnail">
-              <input
-                type="text"
-                value={form.thumbnail}
-                onChange={set("thumbnail")}
-                placeholder="https://example.com/gambar.jpg"
-                className="w-full rounded-xs border border-border px-3 py-2 text-sm text-foreground bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
-              />
-            </Field>
-
-            {form.thumbnail && (
-              <div className="rounded-sm overflow-hidden border border-border bg-muted aspect-[16/9] max-h-56">
-                <img
-                  src={form.thumbnail}
-                  alt={form.thumbnailAlt || "Thumbnail preview"}
-                  className="w-full h-full object-cover"
-                  onError={(e) => {
-                    e.target.style.display = "none";
-                  }}
-                />
-              </div>
-            )}
+            <ThumbnailField
+              value={form.thumbnail}
+              onChange={(url) => setForm((prev) => ({ ...prev, thumbnail: url }))}
+            />
 
             <Field
               label="Alt Text Thumbnail"

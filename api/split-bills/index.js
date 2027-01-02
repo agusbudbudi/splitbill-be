@@ -18,14 +18,20 @@ export { mapDraft } from "./drafts/utils.js";
 
 export async function notifySplitBillSaved(record, user) {
   const frontendUrl = process.env.FRONTEND_URL || "https://www.splitbill.my.id";
+  // Plain data for the template (no Mongoose subdocuments / getters)
+  const bill = typeof record.toObject === "function" ? record.toObject({ versionKey: false }) : record;
   try {
     await sendSplitBillSummaryEmail({
       email: user.email,
       name: user.name,
       activityName: record.activityName,
       occurredAt: record.occurredAt,
-      totalBill: record.summary?.total ?? 0,
-      participantCount: record.participants?.length ?? 0,
+      // The full bill, so the email can show everything the result page does
+      participants: bill.participants ?? [],
+      expenses: bill.expenses ?? [],
+      additionalExpenses: bill.additionalExpenses ?? [],
+      summary: bill.summary ?? {},
+      paymentMethods: bill.paymentMethodSnapshots ?? [],
       splitBillId: record._id.toString(),
       detailUrl: `${frontendUrl}/history/split-bill/${record._id.toString()}`,
       reviewUrl: `${frontendUrl}/review`,

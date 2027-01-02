@@ -304,6 +304,8 @@ async function getReviews(event, headers, isPublicRequest = false) {
   const reviewsQuery = Review.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
   // Landing cards show the reviewer's profile photo (Google image), if any
   if (isPublicRequest) reviewsQuery.populate("userId", "image");
+  // Admin list links each review to the account that submitted it
+  else reviewsQuery.populate("userId", "name email image");
 
   let [reviews, totalItems] = await Promise.all([
     reviewsQuery,
@@ -379,40 +381,6 @@ function buildMonthPeriods(count, now) {
   return periods;
 }
 
-const STOPWORDS_ID = new Set([
-  "yang", "dan", "di", "ke", "dari", "untuk", "pada", "dengan", "ini", "itu",
-  "saya", "aku", "kamu", "kita", "kami", "mereka", "dia", "nya", "juga",
-  "sudah", "belum", "akan", "atau", "tapi", "tetapi", "karena", "jadi",
-  "adalah", "ada", "tidak", "gak", "ga", "nggak", "enggak", "bisa", "tidak",
-  "banget", "sangat", "sekali", "sih", "aja", "saja", "nih", "deh", "dong",
-  "lagi", "masih", "harus", "kalau", "kalo", "jika", "saat", "waktu", "biar",
-  "agar", "supaya", "cuma", "hanya", "semua", "semoga", "terima", "kasih",
-  "terimakasih", "makasih", "apk", "aplikasi", "splitbill", "split", "bill",
-  "fitur", "yg", "dgn", "utk", "krn", "the", "and", "for", "app", "is",
-  "this", "very", "good", "nice",
-]);
-
-function extractKeywords(texts, topN = 15) {
-  const freq = new Map();
-  for (const text of texts) {
-    const words = (text || "")
-      .toLowerCase()
-      .replace(/[^\p{L}\s]/gu, " ")
-      .split(/\s+/)
-      .filter(Boolean);
-    const seenInReview = new Set();
-    for (const w of words) {
-      if (w.length < 3 || STOPWORDS_ID.has(w) || seenInReview.has(w)) continue;
-      seenInReview.add(w);
-      freq.set(w, (freq.get(w) || 0) + 1);
-    }
-  }
-  return [...freq.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, topN)
-    .map(([word, count]) => ({ word, count }));
-}
-
 // Parses "[Drop-off Survey Step N] reason1, reason2 | Lainnya: free text" into
 // { step: "N", reasons: ["reason1", "reason2", "Lainnya"] }. Returns null for
 // non-survey review text.
@@ -436,7 +404,27 @@ function parseDropOffSurvey(text) {
   return { step, reasons };
 }
 
+// Insights are dashboard aggregates over whole collections, so a few minutes
+// of staleness is fine. Cache per warm function instance; `?refresh=1` skips it.
+const INSIGHTS_TTL_MS = 5 * 60 * 1000;
+let insightsCache = { data: null, expiresAt: 0 };
+
 async function getReviewInsights(event, headers) {
+  const { refresh } = getQueryParams(event);
+  if (!refresh && insightsCache.data && Date.now() < insightsCache.expiresAt) {
+    return jsonResponse(
+      200,
+      { success: true, data: insightsCache.data, cached: true },
+      headers,
+    );
+  }
+
+  const data = await computeReviewInsights();
+  insightsCache = { data, expiresAt: Date.now() + INSIGHTS_TTL_MS };
+  return jsonResponse(200, { success: true, data }, headers);
+}
+
+async function computeReviewInsights() {
   const now = new Date();
   const twelveWeeksAgo = new Date(now.getTime() - 12 * 7 * 24 * 60 * 60 * 1000);
   const sixMonthsAgo = new Date(now.getTime() - 183 * 24 * 60 * 60 * 1000);
@@ -448,8 +436,6 @@ async function getReviewInsights(event, headers) {
     abandonedUserIds,
     dropOffCohortRaw,
     dropOffByUserTypeRaw,
-    negativeReviews,
-    positiveReviews,
     registeredReviews,
     dropOffSurveyReviews,
   ] = await Promise.all([
@@ -489,11 +475,17 @@ async function getReviewInsights(event, headers) {
     // Segmentation: registered users bucketed by how many split bills they've made
     Review.aggregate([
       { $match: { userId: { $ne: null } } },
+      // Only the bucket matters (0 / 1-3 / 4-10 / 10+), so fetch at most 11
+      // ids per user through the {user} index instead of every full bill doc.
       {
         $lookup: {
           from: "splitbillrecords",
-          localField: "userId",
-          foreignField: "user",
+          let: { uid: "$userId" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$user", "$$uid"] } } },
+            { $limit: 11 },
+            { $project: { _id: 1 } },
+          ],
           as: "bills",
         },
       },
@@ -547,10 +539,6 @@ async function getReviewInsights(event, headers) {
         },
       },
     ]),
-
-    // Review text samples for keyword extraction
-    Review.find({ rating: { $lte: 2 } }).select("review").limit(500).lean(),
-    Review.find({ rating: { $gte: 4 } }).select("review").limit(500).lean(),
 
     // Registered-user reviews, for abandonment correlation
     Review.find({ userId: { $ne: null } }).select("userId rating").lean(),
@@ -661,38 +649,27 @@ async function getReviewInsights(event, headers) {
         .map(([reason, count]) => ({ reason, count })),
     }));
 
-  return jsonResponse(
-    200,
-    {
-      success: true,
-      data: {
-        trend,
-        segmentation: {
-          byUserType: byUserTypeRaw.map((r) => ({
-            type: r._id,
-            avgRating: Math.round(r.avgRating * 10) / 10,
-            count: r.count,
-          })),
-          byUsage: byUsageRaw.map((r) => ({
-            bucket: r._id,
-            avgRating: Math.round(r.avgRating * 10) / 10,
-            count: r.count,
-          })),
-          byAbandonment,
-        },
-        dropOff: {
-          cohort: dropOffCohort,
-          byUserType: dropOffByUserType,
-          reasons: dropOffReasons,
-        },
-        keywords: {
-          negative: extractKeywords(negativeReviews.map((r) => r.review)),
-          positive: extractKeywords(positiveReviews.map((r) => r.review)),
-        },
-      },
+  return {
+    trend,
+    segmentation: {
+      byUserType: byUserTypeRaw.map((r) => ({
+        type: r._id,
+        avgRating: Math.round(r.avgRating * 10) / 10,
+        count: r.count,
+      })),
+      byUsage: byUsageRaw.map((r) => ({
+        bucket: r._id,
+        avgRating: Math.round(r.avgRating * 10) / 10,
+        count: r.count,
+      })),
+      byAbandonment,
     },
-    headers,
-  );
+    dropOff: {
+      cohort: dropOffCohort,
+      byUserType: dropOffByUserType,
+      reasons: dropOffReasons,
+    },
+  };
 }
 
 export default handleReviews;

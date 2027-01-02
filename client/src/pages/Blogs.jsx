@@ -25,6 +25,7 @@ import {
   useToast,
   Modal,
   ModalFooter,
+  Pagination,
 } from "../components/ui";
 import { apiFetch } from "../lib/api";
 import { formatDateTime } from "../lib/utils";
@@ -33,6 +34,10 @@ const STATUS_STYLES = {
   published: { variant: "success", label: "Published" },
   draft: { variant: "warning", label: "Draft" },
 };
+
+// The API returns 10 per page unless asked (max 50); without paging the list
+// silently stopped at the 10 newest posts
+const PAGE_SIZE = 20;
 
 const FILTER_OPTIONS = [
   { id: "all", label: "Semua" },
@@ -48,16 +53,28 @@ export default function Blogs() {
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState("all");
   const [deleting, setDeleting] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ total: 0, totalPages: 1 });
 
   const fetchBlogs = useCallback(async (isManual = false) => {
     setLoading(true);
     try {
-      const params =
-        activeFilter !== "all" ? `?status=${activeFilter}` : "?status=all";
-      const res = await apiFetch(`/api/blogs${params}`);
+      const params = new URLSearchParams({
+        status: activeFilter,
+        page: String(page),
+        limit: String(PAGE_SIZE),
+      });
+      const res = await apiFetch(`/api/blogs?${params}`);
       const json = await res.json();
       if (json.success) {
+        const { total = json.data.length, totalPages = 1 } = json.pagination || {};
+        // Deleting the last post on the last page leaves that page empty
+        if (json.data.length === 0 && page > 1) {
+          setPage(Math.min(page - 1, Math.max(totalPages, 1)));
+          return;
+        }
         setBlogs(json.data);
+        setPagination({ total, totalPages: Math.max(totalPages, 1) });
         if (isManual) {
           toast({
             title: "Direfresh",
@@ -81,7 +98,7 @@ export default function Blogs() {
     } finally {
       setLoading(false);
     }
-  }, [activeFilter]);
+  }, [activeFilter, page]);
 
   useEffect(() => {
     fetchBlogs();
@@ -164,7 +181,7 @@ export default function Blogs() {
                 Daftar Artikel
               </h2>
               <p className="text-[10px] text-muted-foreground">
-                {blogs.length} artikel ditemukan
+                {pagination.total} artikel ditemukan
               </p>
             </div>
           </div>
@@ -175,7 +192,10 @@ export default function Blogs() {
               {FILTER_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
-                  onClick={() => setActiveFilter(opt.id)}
+                  onClick={() => {
+                    setActiveFilter(opt.id);
+                    setPage(1);
+                  }}
                   className={`px-3 py-1.5 text-xs font-semibold transition-colors ${
                     activeFilter === opt.id
                       ? "bg-primary text-white"
@@ -336,6 +356,16 @@ export default function Blogs() {
             )}
           </Tbody>
         </Table>
+
+        {pagination.totalPages > 1 && (
+          <Pagination
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            onPageChange={setPage}
+            totalItems={pagination.total}
+            itemName="artikel"
+          />
+        )}
       </Card>
 
       {/* Delete confirmation modal */}

@@ -26,6 +26,7 @@ export default function Select({
   disabled,
   placeholder,
   name,
+  leftIcon,
   ...props
 }) {
   const selectId =
@@ -93,6 +94,11 @@ export default function Select({
         </label>
       )}
       <div className={cn("relative", className)}>
+        {leftIcon && (
+          <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-muted-foreground">
+            {leftIcon}
+          </div>
+        )}
         <button
           id={selectId}
           ref={triggerRef}
@@ -100,7 +106,8 @@ export default function Select({
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
           className={cn(
-            "block w-full py-2 pl-3 pr-10 text-sm rounded-xs border transition-all text-left cursor-pointer whitespace-nowrap truncate",
+            "block w-full py-2 pr-10 text-sm rounded-xs border transition-all text-left cursor-pointer whitespace-nowrap truncate",
+            leftIcon ? "pl-9" : "pl-3",
             "bg-input text-foreground",
             "focus:outline-none focus:border-primary",
             "disabled:opacity-50 disabled:cursor-not-allowed",

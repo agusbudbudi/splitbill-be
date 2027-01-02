@@ -172,36 +172,13 @@ function StarRating({ rating }) {
   );
 }
 
-// Compact interactive star rating for filter
-function StarFilter({ value, onChange }) {
-  const [hovered, setHovered] = useState(0);
-  return (
-    <div className="flex gap-0.5 items-center">
-      {[1, 2, 3, 4, 5].map((star) => (
-        <button
-          key={star}
-          onMouseEnter={() => setHovered(star)}
-          onMouseLeave={() => setHovered(0)}
-          onClick={() => onChange(value === star ? "" : star)}
-          className="transition-transform hover:scale-110"
-          title={`${star} bintang`}
-        >
-          <Star
-            size={16}
-            fill={(hovered || value) >= star ? "currentColor" : "none"}
-            className={(hovered || value) >= star ? "text-warning" : "text-border hover:text-warning/60"}
-          />
-        </button>
-      ))}
-      {value !== "" && (
-        <span className="ml-1 text-xs text-warning font-semibold">{value}★</span>
-      )}
-    </div>
-  );
-}
+const RATING_OPTIONS = [
+  { value: "", label: "Semua Rating" },
+  ...[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} Bintang` })),
+];
 
 const LANDING_OPTIONS = [
-  { value: "", label: "Semua" },
+  { value: "", label: "Semua Landing" },
   { value: "true", label: "Di Landing" },
   { value: "false", label: "Tidak Aktif" },
 ];
@@ -211,6 +188,28 @@ const STATUS_OPTIONS = [
   { value: "new", label: "Baru" },
   { value: "reviewed", label: "Ditinjau" },
   { value: "resolved", label: "Selesai" },
+];
+
+const USER_TYPE_OPTIONS = [
+  { value: "", label: "Semua User" },
+  { value: "registered", label: "User Login" },
+  { value: "guest", label: "Guest" },
+];
+
+const CONTACT_OPTIONS = [
+  { value: "", label: "Semua Kontak" },
+  { value: "true", label: "Bersedia" },
+  { value: "false", label: "Tidak" },
+];
+
+const SURVEY_OPTIONS = [
+  { value: "", label: "Semua Jenis" },
+  { value: "none", label: "Ulasan Biasa" },
+  { value: "any", label: "Drop-off (semua)" },
+  { value: "1", label: "Drop-off Step 1" },
+  { value: "2", label: "Drop-off Step 2" },
+  { value: "3", label: "Drop-off Step 3" },
+  { value: "4", label: "Drop-off Step 4" },
 ];
 
 const STATUS_LABELS = { new: "Baru", reviewed: "Ditinjau", resolved: "Selesai" };
@@ -239,6 +238,9 @@ export default function Reviews() {
   const [landingFilter, setLandingFilter] = useState(""); // "" | "true" | "false"
   const [statusFilter, setStatusFilter] = useState(""); // "" | new | reviewed | resolved
   const [queueOnly, setQueueOnly] = useState(false); // "Perlu Ditindaklanjuti" quick filter
+  const [userTypeFilter, setUserTypeFilter] = useState(""); // "" | registered | guest
+  const [contactFilter, setContactFilter] = useState(""); // "" | "true" | "false"
+  const [surveyFilter, setSurveyFilter] = useState(""); // "" | none | any | 1-4
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
@@ -270,14 +272,18 @@ export default function Reviews() {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [ratingFilter, landingFilter, statusFilter, queueOnly]);
+  }, [ratingFilter, landingFilter, statusFilter, queueOnly, userTypeFilter, contactFilter, surveyFilter]);
 
-  const fetchReviews = useCallback(async (page, search, rating, landing, status, queue) => {
+  // userType / contact / survey narrow the queue too, so they apply in both modes
+  const fetchReviews = useCallback(async (page, search, rating, landing, status, queue, { userType, contact, survey } = {}) => {
     setLoading(true);
     setError("");
     try {
       const params = new URLSearchParams({ page, limit: 10 });
       if (search) params.set("search", search);
+      if (userType) params.set("userType", userType);
+      if (contact) params.set("contactPermission", contact);
+      if (survey) params.set("survey", survey);
       if (queue) {
         params.set("ratingMax", 3);
         params.set("status", "new");
@@ -357,8 +363,12 @@ export default function Reviews() {
 
   useEffect(() => {
     if (!listOpened) return;
-    fetchReviews(currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly);
-  }, [listOpened, currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly, fetchReviews]);
+    fetchReviews(currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly, {
+      userType: userTypeFilter,
+      contact: contactFilter,
+      survey: surveyFilter,
+    });
+  }, [listOpened, currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly, userTypeFilter, contactFilter, surveyFilter, fetchReviews]);
 
   useEffect(() => {
     fetchStats();
@@ -425,11 +435,16 @@ export default function Reviews() {
     }
   };
 
-  const hasActiveFilters = ratingFilter !== "" || landingFilter !== "" || statusFilter !== "" || debouncedSearch;
+  const hasActiveFilters =
+    ratingFilter !== "" || landingFilter !== "" || statusFilter !== "" ||
+    userTypeFilter !== "" || contactFilter !== "" || surveyFilter !== "" || debouncedSearch;
   const clearFilters = () => {
     setRatingFilter("");
     setLandingFilter("");
     setStatusFilter("");
+    setUserTypeFilter("");
+    setContactFilter("");
+    setSurveyFilter("");
     setQueueOnly(false);
     setSearchQuery("");
   };
@@ -454,9 +469,6 @@ export default function Reviews() {
       {/* Page header */}
       <div>
         <h1 className="text-xl font-bold text-foreground">Ulasan &amp; Feedback</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          Pantau feedback pengguna, tren kepuasan, dan tindak lanjuti keluhan.
-        </p>
       </div>
 
       {/* Tab Navigation */}
@@ -753,7 +765,7 @@ export default function Reviews() {
 
           {/* Table card */}
           <Card className="overflow-hidden">
-            <CardHeader className="py-4 flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
+            <CardHeader className="py-4 flex flex-col gap-3">
               <SearchInput
                 value={searchQuery}
                 onChange={setSearchQuery}
@@ -761,17 +773,24 @@ export default function Reviews() {
                 className="max-w-xs w-full"
               />
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
-                {/* Rating filter — interactive stars */}
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-x-4 gap-y-3 w-full">
+                {/* Rating filter */}
                 <div className={`flex items-center gap-2 shrink-0 ${queueOnly ? "opacity-50 pointer-events-none" : ""}`}>
-                  <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">Rating:</span>
-                  <StarFilter value={ratingFilter} onChange={setRatingFilter} />
+                  <Select
+                    leftIcon={<Star className="h-3.5 w-3.5" />}
+                    value={ratingFilter}
+                    onChange={(e) => setRatingFilter(e.target.value)}
+                  >
+                    {RATING_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
                 </div>
 
                 {/* Landing Page filter */}
                 <div className={`flex items-center gap-2 shrink-0 ${queueOnly ? "opacity-50 pointer-events-none" : ""}`}>
-                  <Globe className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   <Select
+                    leftIcon={<Globe className="h-3.5 w-3.5" />}
                     value={landingFilter}
                     onChange={(e) => setLandingFilter(e.target.value)}
                   >
@@ -783,12 +802,51 @@ export default function Reviews() {
 
                 {/* Status filter */}
                 <div className={`flex items-center gap-2 shrink-0 ${queueOnly ? "opacity-50 pointer-events-none" : ""}`}>
-                  <ClipboardList className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   <Select
+                    leftIcon={<ClipboardList className="h-3.5 w-3.5" />}
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
                   >
                     {STATUS_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+
+                {/* Reviewer type filter */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <Select
+                    leftIcon={<UserCheck className="h-3.5 w-3.5" />}
+                    value={userTypeFilter}
+                    onChange={(e) => setUserTypeFilter(e.target.value)}
+                  >
+                    {USER_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+
+                {/* Contact permission filter */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <Select
+                    leftIcon={<Phone className="h-3.5 w-3.5" />}
+                    value={contactFilter}
+                    onChange={(e) => setContactFilter(e.target.value)}
+                  >
+                    {CONTACT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+
+                {/* Drop-off survey filter */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <Select
+                    leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
+                    value={surveyFilter}
+                    onChange={(e) => setSurveyFilter(e.target.value)}
+                  >
+                    {SURVEY_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
                   </Select>

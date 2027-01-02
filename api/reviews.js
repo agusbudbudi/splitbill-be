@@ -257,9 +257,22 @@ async function getReviewStats(event, headers) {
 }
 
 async function getReviews(event, headers, isPublicRequest = false) {
-  const { page = 1, limit = 10, rating, ratingMax, search, showOnLanding, status, contactPermission } = getQueryParams(event);
+  const { page = 1, limit = 10, rating, ratingMax, search, showOnLanding, status, contactPermission, userType, survey } = getQueryParams(event);
 
   const query = {};
+
+  // Reviewer type (admin only): "guest" = submitted logged out, "registered" = tied to an account
+  if (!isPublicRequest && userType === "guest") query.userId = null;
+  else if (!isPublicRequest && userType === "registered") query.userId = { $ne: null };
+
+  // Drop-off exit survey (admin only): "none" = regular reviews, "any" = every
+  // survey step, "1".."4" = that step's survey. Surveys are stored as review
+  // text prefixed "[Drop-off Survey Step N]".
+  if (!isPublicRequest && survey) {
+    if (survey === "none") query.review = { $not: /^\[Drop-off Survey Step \d+\]/i };
+    else if (survey === "any") query.review = /^\[Drop-off Survey Step \d+\]/i;
+    else if (/^[1-4]$/.test(survey)) query.review = new RegExp(`^\\[Drop-off Survey Step ${survey}\\]`, "i");
+  }
   if (rating) {
     query.rating = parseInt(rating, 10);
   } else if (ratingMax) {

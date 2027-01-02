@@ -16,6 +16,7 @@ import {
   FileText,
   Bell,
   ChevronRight,
+  ChevronDown,
   Megaphone,
   LayoutGrid,
   Award,
@@ -82,7 +83,9 @@ export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [kpis, setKpis] = useState(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const notifRef = useRef(null);
+  const profileRef = useRef(null);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -114,16 +117,32 @@ export default function DashboardLayout() {
     return () => clearInterval(interval);
   }, []);
 
-  // Close notifications on click outside
+  // Close header popovers on click outside or Escape
   useEffect(() => {
     function handleClickOutside(event) {
       if (notifRef.current && !notifRef.current.contains(event.target)) {
         setNotifOpen(false);
       }
+      if (profileRef.current && !profileRef.current.contains(event.target)) {
+        setProfileOpen(false);
+      }
+    }
+    function handleKey(event) {
+      if (event.key === "Escape") {
+        setNotifOpen(false);
+        setProfileOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, []);
+
+  const displayName = user?.name || "Admin";
+  const avatarSrc = user?.image || user?.avatar;
 
   const getBreadcrumbs = () => {
     const pathnames = location.pathname.split("/").filter((x) => x);
@@ -251,28 +270,6 @@ export default function DashboardLayout() {
               </div>
             ))}
           </nav>
-
-          {/* Logout */}
-          <div className="p-3 flex-shrink-0 border-t border-border space-y-2">
-            <div className="flex items-center gap-2.5 px-2 py-1.5">
-              <Avatar name={user?.name || "Admin"} src={user?.image || user?.avatar} size="sm" />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-foreground truncate">
-                  {user?.name || "Admin"}
-                </p>
-                <p className="text-[11px] text-muted-foreground truncate">
-                  {user?.email}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={handleLogout}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-xs text-sm font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors duration-150"
-            >
-              <LogOut className="h-4.5 w-4.5 flex-shrink-0" />
-              Logout
-            </button>
-          </div>
         </aside>
 
         {/* Main */}
@@ -312,11 +309,15 @@ export default function DashboardLayout() {
               </div>
             </div>
 
-            <div className="flex items-center ml-auto gap-4">
+            <div className="flex items-center ml-auto gap-2">
               {/* Notification Bell */}
               <div className="relative" ref={notifRef}>
                 <button
-                  onClick={() => setNotifOpen(!notifOpen)}
+                  onClick={() => {
+                    setNotifOpen(!notifOpen);
+                    setProfileOpen(false);
+                  }}
+                  aria-label="Notifikasi"
                   className="relative p-2 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-all duration-150"
                 >
                   <Bell size={20} />
@@ -353,6 +354,56 @@ export default function DashboardLayout() {
                           </Link>
                         ))
                       )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Profile menu */}
+              <div className="relative" ref={profileRef}>
+                <button
+                  onClick={() => {
+                    setProfileOpen(!profileOpen);
+                    setNotifOpen(false);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={profileOpen}
+                  aria-label="Menu profil"
+                  className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 hover:bg-muted transition-colors duration-150"
+                >
+                  <Avatar name={displayName} src={avatarSrc} size="sm" />
+                  <span className="hidden md:block max-w-[140px] truncate text-sm font-semibold text-foreground">
+                    {displayName}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`text-muted-foreground transition-transform duration-150 ${profileOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+
+                {profileOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-64 bg-white rounded-sm border border-border shadow-lg py-1 z-50 animate-in fade-in slide-in-from-top-2 duration-200"
+                  >
+                    <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border">
+                      <Avatar name={displayName} src={avatarSrc} size="md" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-foreground truncate">{displayName}</p>
+                        {user?.email && (
+                          <p className="text-[11px] text-muted-foreground truncate">{user.email}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="p-1">
+                      <button
+                        role="menuitem"
+                        onClick={handleLogout}
+                        className="w-full flex items-center gap-3 px-3 py-2 rounded-xs text-sm font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors duration-150"
+                      >
+                        <LogOut className="h-4 w-4 flex-shrink-0" />
+                        Logout
+                      </button>
                     </div>
                   </div>
                 )}

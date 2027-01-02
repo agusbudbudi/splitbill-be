@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { Link } from "react-router-dom";
 import { usePageMeta } from "../lib/usePageMeta";
 import {
   Star, MessageSquare, Phone, Globe, TrendingUp, UserCheck,
-  AlertTriangle, ClipboardList, Tag, Pencil,
+  AlertTriangle, ClipboardList, Pencil,
 } from "lucide-react";
 import {
   LineChart, Line, BarChart, Bar, ComposedChart, XAxis, YAxis,
@@ -10,7 +11,7 @@ import {
 } from "recharts";
 import {
   Card, CardHeader, CardBody,
-  StatCard, SearchInput, Select, Badge, Button,
+  StatCard, SearchInput, Select, Badge, Button, Avatar,
   Table, Thead, Tbody, Tr, Th, Td, TableSkeleton,
   EmptyState, Pagination, Modal, ModalBody, ModalFooter, useToast, ResetFiltersButton,
 } from "../components/ui";
@@ -18,6 +19,44 @@ import { formatDateTime } from "../lib/utils";
 import { apiFetch } from "../lib/api";
 
 const PRIMARY = "#479fea";
+
+// Name typed on the review form, linked to the submitting account when the
+// reviewer was logged in. Guests (userId null) get a "Guest" badge.
+function ReviewerCell({ review }) {
+  // Populated → { _id, name, email, image }; an unpopulated API answers a bare id
+  const user =
+    typeof review.userId === "string"
+      ? { _id: review.userId }
+      : review.userId || null;
+
+  if (!user?._id) {
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <span className="font-semibold text-foreground">{review.name}</span>
+        <Badge variant="neutral">Guest</Badge>
+      </div>
+    );
+  }
+
+  const accountName = user.name || user.email || review.name || "User";
+  return (
+    <Link
+      to={`/users/${user._id}`}
+      className="group flex items-center gap-2"
+      title="Buka detail user"
+    >
+      <Avatar name={accountName} src={user.image} size="sm" />
+      <div className="min-w-0">
+        <div className="font-semibold text-foreground group-hover:text-primary group-hover:underline">
+          {review.name}
+        </div>
+        <div className="text-[11px] text-muted-foreground truncate max-w-[180px]">
+          {user.email || "Akun terdaftar"}
+        </div>
+      </div>
+    </Link>
+  );
+}
 const SUCCESS = "#22c55e";
 const WARNING = "#f59e0b";
 const DANGER = "#ef4444";
@@ -94,31 +133,28 @@ function PercentBar({ label, value, sublabel, color }) {
   );
 }
 
-function KeywordCloud({ items, tone }) {
-  if (!items.length) {
-    return <p className="text-xs text-muted-foreground italic text-center py-8">Belum cukup data</p>;
+// Last insights/stats payloads, shown instantly on revisit while fresh copies load
+const INSIGHTS_CACHE_KEY = "admin:review-insights";
+const STATS_CACHE_KEY = "admin:review-stats";
+
+function readCache(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
   }
-  const max = items[0].count;
-  return (
-    <div className="flex flex-wrap gap-2">
-      {items.map((kw) => {
-        const scale = 0.7 + (kw.count / max) * 0.55;
-        return (
-          <Badge
-            key={kw.word}
-            title={`${kw.count} ulasan menyebut kata ini`}
-            variant={tone === "negative" ? "danger" : "success"}
-            className="items-center gap-1"
-            style={{ fontSize: `${scale * 0.8}rem` }}
-          >
-            {kw.word}
-            <span className="opacity-60 text-[10px]">{kw.count}</span>
-          </Badge>
-        );
-      })}
-    </div>
-  );
 }
+
+function writeCache(key, data) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    // storage full or blocked: cache is only a convenience
+  }
+}
+
+const readCachedInsights = () => readCache(INSIGHTS_CACHE_KEY);
 
 // Reusable star rating display
 function StarRating({ rating }) {
@@ -136,36 +172,13 @@ function StarRating({ rating }) {
   );
 }
 
-// Compact interactive star rating for filter
-function StarFilter({ value, onChange }) {
-  const [hovered, setHovered] = useState(0);
-  return (
-    <div className="flex gap-0.5 items-center">
-      {[1, 2, 3, 4, 5].map((star) => (
-        <button
-          key={star}
-          onMouseEnter={() => setHovered(star)}
-          onMouseLeave={() => setHovered(0)}
-          onClick={() => onChange(value === star ? "" : star)}
-          className="transition-transform hover:scale-110"
-          title={`${star} bintang`}
-        >
-          <Star
-            size={16}
-            fill={(hovered || value) >= star ? "currentColor" : "none"}
-            className={(hovered || value) >= star ? "text-warning" : "text-border hover:text-warning/60"}
-          />
-        </button>
-      ))}
-      {value !== "" && (
-        <span className="ml-1 text-xs text-warning font-semibold">{value}★</span>
-      )}
-    </div>
-  );
-}
+const RATING_OPTIONS = [
+  { value: "", label: "Semua Rating" },
+  ...[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} Bintang` })),
+];
 
 const LANDING_OPTIONS = [
-  { value: "", label: "Semua" },
+  { value: "", label: "Semua Landing" },
   { value: "true", label: "Di Landing" },
   { value: "false", label: "Tidak Aktif" },
 ];
@@ -175,6 +188,28 @@ const STATUS_OPTIONS = [
   { value: "new", label: "Baru" },
   { value: "reviewed", label: "Ditinjau" },
   { value: "resolved", label: "Selesai" },
+];
+
+const USER_TYPE_OPTIONS = [
+  { value: "", label: "Semua User" },
+  { value: "registered", label: "User Login" },
+  { value: "guest", label: "Guest" },
+];
+
+const CONTACT_OPTIONS = [
+  { value: "", label: "Semua Kontak" },
+  { value: "true", label: "Bersedia" },
+  { value: "false", label: "Tidak" },
+];
+
+const SURVEY_OPTIONS = [
+  { value: "", label: "Semua Jenis" },
+  { value: "none", label: "Ulasan Biasa" },
+  { value: "any", label: "Drop-off (semua)" },
+  { value: "1", label: "Drop-off Step 1" },
+  { value: "2", label: "Drop-off Step 2" },
+  { value: "3", label: "Drop-off Step 3" },
+  { value: "4", label: "Drop-off Step 4" },
 ];
 
 const STATUS_LABELS = { new: "Baru", reviewed: "Ditinjau", resolved: "Selesai" };
@@ -203,16 +238,23 @@ export default function Reviews() {
   const [landingFilter, setLandingFilter] = useState(""); // "" | "true" | "false"
   const [statusFilter, setStatusFilter] = useState(""); // "" | new | reviewed | resolved
   const [queueOnly, setQueueOnly] = useState(false); // "Perlu Ditindaklanjuti" quick filter
+  const [userTypeFilter, setUserTypeFilter] = useState(""); // "" | registered | guest
+  const [contactFilter, setContactFilter] = useState(""); // "" | "true" | "false"
+  const [surveyFilter, setSurveyFilter] = useState(""); // "" | none | any | 1-4
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
-  const [avgRating, setAvgRating] = useState(0);
-  const [contactableCount, setContactableCount] = useState(0);
+  const [avgRating, setAvgRating] = useState(() => readCache(STATS_CACHE_KEY)?.avgRating ?? 0);
+  const [totalReviews, setTotalReviews] = useState(() => readCache(STATS_CACHE_KEY)?.totalCount ?? 0);
+  const [contactableCount, setContactableCount] = useState(() => readCache(STATS_CACHE_KEY)?.contactableCount ?? 0);
   const [queueCount, setQueueCount] = useState(0);
+  // The table only loads once its tab is opened, so the Insight tab's first
+  // paint isn't waiting behind an extra request.
+  const [listOpened, setListOpened] = useState(false);
 
   // ── Insight tab state ──
-  const [insights, setInsights] = useState(null);
-  const [insightsLoading, setInsightsLoading] = useState(true);
+  const [insights, setInsights] = useState(readCachedInsights);
+  const [insightsLoading, setInsightsLoading] = useState(() => !readCachedInsights());
   const [insightsError, setInsightsError] = useState("");
 
   // ── Follow-up modal state ──
@@ -230,14 +272,18 @@ export default function Reviews() {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [ratingFilter, landingFilter, statusFilter, queueOnly]);
+  }, [ratingFilter, landingFilter, statusFilter, queueOnly, userTypeFilter, contactFilter, surveyFilter]);
 
-  const fetchReviews = useCallback(async (page, search, rating, landing, status, queue) => {
+  // userType / contact / survey narrow the queue too, so they apply in both modes
+  const fetchReviews = useCallback(async (page, search, rating, landing, status, queue, { userType, contact, survey } = {}) => {
     setLoading(true);
     setError("");
     try {
       const params = new URLSearchParams({ page, limit: 10 });
       if (search) params.set("search", search);
+      if (userType) params.set("userType", userType);
+      if (contact) params.set("contactPermission", contact);
+      if (survey) params.set("survey", survey);
       if (queue) {
         params.set("ratingMax", 3);
         params.set("status", "new");
@@ -269,7 +315,9 @@ export default function Reviews() {
       const data = await res.json();
       if (data.success) {
         setAvgRating(data.data.avgRating);
+        setTotalReviews(data.data.totalCount);
         setContactableCount(data.data.contactableCount);
+        writeCache(STATS_CACHE_KEY, data.data);
       }
     } catch {
       // stats are non-critical
@@ -290,13 +338,15 @@ export default function Reviews() {
   }, []);
 
   const fetchInsights = useCallback(async () => {
-    setInsightsLoading(true);
+    // With a cached copy on screen, refresh quietly instead of blanking it
+    if (!readCachedInsights()) setInsightsLoading(true);
     setInsightsError("");
     try {
       const res = await apiFetch("/api/reviews/insights");
       const data = await res.json();
       if (data.success) {
         setInsights(data.data);
+        writeCache(INSIGHTS_CACHE_KEY, data.data);
       } else {
         setInsightsError(data.message || "Gagal memuat insight");
       }
@@ -308,8 +358,17 @@ export default function Reviews() {
   }, []);
 
   useEffect(() => {
-    fetchReviews(currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly);
-  }, [currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly, fetchReviews]);
+    if (activeTab === "list") setListOpened(true);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!listOpened) return;
+    fetchReviews(currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly, {
+      userType: userTypeFilter,
+      contact: contactFilter,
+      survey: surveyFilter,
+    });
+  }, [listOpened, currentPage, debouncedSearch, ratingFilter, landingFilter, statusFilter, queueOnly, userTypeFilter, contactFilter, surveyFilter, fetchReviews]);
 
   useEffect(() => {
     fetchStats();
@@ -376,11 +435,16 @@ export default function Reviews() {
     }
   };
 
-  const hasActiveFilters = ratingFilter !== "" || landingFilter !== "" || statusFilter !== "" || debouncedSearch;
+  const hasActiveFilters =
+    ratingFilter !== "" || landingFilter !== "" || statusFilter !== "" ||
+    userTypeFilter !== "" || contactFilter !== "" || surveyFilter !== "" || debouncedSearch;
   const clearFilters = () => {
     setRatingFilter("");
     setLandingFilter("");
     setStatusFilter("");
+    setUserTypeFilter("");
+    setContactFilter("");
+    setSurveyFilter("");
     setQueueOnly(false);
     setSearchQuery("");
   };
@@ -405,9 +469,6 @@ export default function Reviews() {
       {/* Page header */}
       <div>
         <h1 className="text-xl font-bold text-foreground">Ulasan &amp; Feedback</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          Pantau feedback pengguna, tren kepuasan, dan tindak lanjuti keluhan.
-        </p>
       </div>
 
       {/* Tab Navigation */}
@@ -445,7 +506,7 @@ export default function Reviews() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             <StatCard
               title="Total Review"
-              value={totalItems}
+              value={totalReviews}
               icon={MessageSquare}
               iconColor="text-primary"
               iconBg="bg-primary/10"
@@ -456,6 +517,7 @@ export default function Reviews() {
               icon={Star}
               iconColor="text-warning"
               iconBg="bg-warning/10"
+              tooltip="Rata-rata dari ulasan biasa. Survey drop-off tidak dihitung karena menilai alur yang ditinggal, bukan aplikasinya."
             />
             <StatCard
               title="Bersedia Dihubungi"
@@ -671,32 +733,6 @@ export default function Reviews() {
                   </div>
                 </div>
               )}
-
-              {/* Keyword insight */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                <Card>
-                  <CardHeader>
-                    <SectionTitle>
-                      <span className="inline-flex items-center gap-1.5"><Tag className="h-3.5 w-3.5" />Kata Kunci Keluhan</span>
-                    </SectionTitle>
-                    <p className="text-xs text-muted-foreground mt-0.5">Kata yang sering muncul di ulasan rating ≤2 bintang</p>
-                  </CardHeader>
-                  <CardBody>
-                    <KeywordCloud items={insights.keywords.negative} tone="negative" />
-                  </CardBody>
-                </Card>
-                <Card>
-                  <CardHeader>
-                    <SectionTitle>
-                      <span className="inline-flex items-center gap-1.5"><Tag className="h-3.5 w-3.5" />Kata Kunci Pujian</span>
-                    </SectionTitle>
-                    <p className="text-xs text-muted-foreground mt-0.5">Kata yang sering muncul di ulasan rating ≥4 bintang</p>
-                  </CardHeader>
-                  <CardBody>
-                    <KeywordCloud items={insights.keywords.positive} tone="positive" />
-                  </CardBody>
-                </Card>
-              </div>
             </>
           )}
         </div>
@@ -730,7 +766,7 @@ export default function Reviews() {
 
           {/* Table card */}
           <Card className="overflow-hidden">
-            <CardHeader className="py-4 flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
+            <CardHeader className="py-4 flex flex-col gap-3">
               <SearchInput
                 value={searchQuery}
                 onChange={setSearchQuery}
@@ -738,17 +774,24 @@ export default function Reviews() {
                 className="max-w-xs w-full"
               />
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
-                {/* Rating filter — interactive stars */}
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-x-4 gap-y-3 w-full">
+                {/* Rating filter */}
                 <div className={`flex items-center gap-2 shrink-0 ${queueOnly ? "opacity-50 pointer-events-none" : ""}`}>
-                  <span className="text-xs text-muted-foreground font-medium whitespace-nowrap">Rating:</span>
-                  <StarFilter value={ratingFilter} onChange={setRatingFilter} />
+                  <Select
+                    leftIcon={<Star className="h-3.5 w-3.5" />}
+                    value={ratingFilter}
+                    onChange={(e) => setRatingFilter(e.target.value)}
+                  >
+                    {RATING_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
                 </div>
 
                 {/* Landing Page filter */}
                 <div className={`flex items-center gap-2 shrink-0 ${queueOnly ? "opacity-50 pointer-events-none" : ""}`}>
-                  <Globe className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   <Select
+                    leftIcon={<Globe className="h-3.5 w-3.5" />}
                     value={landingFilter}
                     onChange={(e) => setLandingFilter(e.target.value)}
                   >
@@ -760,12 +803,51 @@ export default function Reviews() {
 
                 {/* Status filter */}
                 <div className={`flex items-center gap-2 shrink-0 ${queueOnly ? "opacity-50 pointer-events-none" : ""}`}>
-                  <ClipboardList className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   <Select
+                    leftIcon={<ClipboardList className="h-3.5 w-3.5" />}
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
                   >
                     {STATUS_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+
+                {/* Reviewer type filter */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <Select
+                    leftIcon={<UserCheck className="h-3.5 w-3.5" />}
+                    value={userTypeFilter}
+                    onChange={(e) => setUserTypeFilter(e.target.value)}
+                  >
+                    {USER_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+
+                {/* Contact permission filter */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <Select
+                    leftIcon={<Phone className="h-3.5 w-3.5" />}
+                    value={contactFilter}
+                    onChange={(e) => setContactFilter(e.target.value)}
+                  >
+                    {CONTACT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Select>
+                </div>
+
+                {/* Drop-off survey filter */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <Select
+                    leftIcon={<MessageSquare className="h-3.5 w-3.5" />}
+                    value={surveyFilter}
+                    onChange={(e) => setSurveyFilter(e.target.value)}
+                  >
+                    {SURVEY_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
                   </Select>
@@ -815,7 +897,9 @@ export default function Reviews() {
                 <Tbody>
                   {reviews.map((review) => (
                     <Tr key={review._id}>
-                      <Td className="font-semibold whitespace-nowrap">{review.name}</Td>
+                      <Td className="whitespace-nowrap">
+                        <ReviewerCell review={review} />
+                      </Td>
                       <Td className="text-muted-foreground break-words">{review.review}</Td>
                       <Td>
                         <StarRating rating={review.rating} />

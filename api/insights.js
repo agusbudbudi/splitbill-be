@@ -14,6 +14,7 @@ import {
 } from "../lib/http.js";
 import { HttpError, toHttpError } from "../lib/errors.js";
 import { getCached, setCached } from "../lib/cache.js";
+import { DROPOFF_SURVEY_PREFIX_RE } from "../lib/dropOffSurvey.js";
 
 const INSIGHTS_CACHE_TTL_MS = 60 * 1000;
 
@@ -349,12 +350,21 @@ export async function handleInsights(event) {
         { $count: "total" },
       ]).then((res) => res[0]?.total ?? 0),
 
-      // 11. review avg rating + total count
+      // 11. review avg rating + total count. avgRating leaves drop-off surveys
+      // out ($avg skips the null): they rate an abandoned flow, not the app.
       Review.aggregate([
         {
           $group: {
             _id: null,
-            avgRating: { $avg: "$rating" },
+            avgRating: {
+              $avg: {
+                $cond: [
+                  { $regexMatch: { input: "$review", regex: DROPOFF_SURVEY_PREFIX_RE } },
+                  null,
+                  "$rating",
+                ],
+              },
+            },
             totalReviews: { $sum: 1 },
           },
         },

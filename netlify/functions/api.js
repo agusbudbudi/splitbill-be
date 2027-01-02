@@ -360,6 +360,12 @@ export async function handler(event, context) {
       return handleLandingAssets(event, subresource);
     }
 
+    // Public trust numbers for the landing page (no auth)
+    if (resource === "stats" && subresource === "public" && rest.length === 0) {
+      const { handlePublicStats } = await import("../../api/public-stats.js");
+      return handlePublicStats(event);
+    }
+
     if (resource === "faqs" && rest.length === 0) {
       // /api/faqs, /api/faqs/import-defaults, /api/faqs/reorder → collection actions
       if (!subresource || subresource === "import-defaults" || subresource === "reorder") {

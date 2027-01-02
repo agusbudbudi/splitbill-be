@@ -94,7 +94,7 @@ Account lockout: 5 failed login attempts → 15-minute lock (`User.incLoginAttem
 | `NODE_ENV` | `production` enables HSTS, generic 5xx errors, JSON log format |
 | `GA_MEASUREMENT_ID` | GA4 measurement ID for the server-side `purchase` event sent from the Pakasir webhook |
 | `GA_API_SECRET` | GA4 Measurement Protocol API secret; the event is skipped when this or the ID is missing |
-| `WEB_REVALIDATE_URL` | splitbill-web revalidate endpoint (e.g. `https://www.splitbill.my.id/api/revalidate`), called after a landing page, FAQ or blog save (blogs: `blogs` tag) |
+| `WEB_REVALIDATE_URL` | splitbill-web revalidate endpoint (`https://splitbill.my.id/api/revalidate`: the apex; www 301s there and the redirect turns the POST into a GET, so `revalidateWeb` logs it and gives up), called after a landing page, FAQ or blog save (blogs: `blogs` tag) |
 | `REVALIDATE_SECRET` | Shared secret sent as `x-revalidate-secret`; must match the same var on splitbill-web |
 
 ## API Route Map

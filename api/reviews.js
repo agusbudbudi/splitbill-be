@@ -11,6 +11,12 @@ import {
 } from "../lib/http.js";
 import { getQueryParams, parseJsonBody } from "../lib/parsers.js";
 import { HttpError, toHttpError } from "../lib/errors.js";
+import { getCached, setCached } from "../lib/cache.js";
+import {
+  DROPOFF_SURVEY_PREFIX_RE,
+  NOT_DROPOFF_SURVEY,
+  dropOffSurveyStepRe,
+} from "../lib/dropOffSurvey.js";
 
 dotenv.config();
 
@@ -227,20 +233,31 @@ async function createReview(event, headers) {
 
 async function getReviewStats(event, headers) {
   // BUG #1 FIX: Hitung aggregate stats langsung dari DB, bukan fetch semua data
+  // avgRating leaves drop-off surveys out: their rating scores an abandoned
+  // flow, not the app, and they outnumber regular reviews.
   const [statsResult, contactableCount] = await Promise.all([
     Review.aggregate([
       {
         $group: {
           _id: null,
-          avgRating: { $avg: "$rating" },
           totalCount: { $sum: 1 },
+          regularCount: {
+            $sum: { $cond: [{ $regexMatch: { input: "$review", regex: DROPOFF_SURVEY_PREFIX_RE } }, 0, 1] },
+          },
+          regularRatingSum: {
+            $sum: { $cond: [{ $regexMatch: { input: "$review", regex: DROPOFF_SURVEY_PREFIX_RE } }, 0, "$rating"] },
+          },
         },
       },
     ]),
     Review.countDocuments({ contactPermission: true }),
   ]);
 
-  const stats = statsResult[0] || { avgRating: 0, totalCount: 0 };
+  const raw = statsResult[0] || { totalCount: 0, regularCount: 0, regularRatingSum: 0 };
+  const stats = {
+    totalCount: raw.totalCount,
+    avgRating: raw.regularCount ? raw.regularRatingSum / raw.regularCount : 0,
+  };
 
   return jsonResponse(
     200,
@@ -269,9 +286,9 @@ async function getReviews(event, headers, isPublicRequest = false) {
   // survey step, "1".."4" = that step's survey. Surveys are stored as review
   // text prefixed "[Drop-off Survey Step N]".
   if (!isPublicRequest && survey) {
-    if (survey === "none") query.review = { $not: /^\[Drop-off Survey Step \d+\]/i };
-    else if (survey === "any") query.review = /^\[Drop-off Survey Step \d+\]/i;
-    else if (/^[1-4]$/.test(survey)) query.review = new RegExp(`^\\[Drop-off Survey Step ${survey}\\]`, "i");
+    if (survey === "none") query.review = NOT_DROPOFF_SURVEY.review;
+    else if (survey === "any") query.review = DROPOFF_SURVEY_PREFIX_RE;
+    else if (/^[1-4]$/.test(survey)) query.review = dropOffSurveyStepRe(survey);
   }
   if (rating) {
     query.rating = parseInt(rating, 10);
@@ -420,20 +437,17 @@ function parseDropOffSurvey(text) {
 // Insights are dashboard aggregates over whole collections, so a few minutes
 // of staleness is fine. Cache per warm function instance; `?refresh=1` skips it.
 const INSIGHTS_TTL_MS = 5 * 60 * 1000;
-let insightsCache = { data: null, expiresAt: 0 };
+const INSIGHTS_CACHE_KEY = "reviews:insights";
 
 async function getReviewInsights(event, headers) {
   const { refresh } = getQueryParams(event);
-  if (!refresh && insightsCache.data && Date.now() < insightsCache.expiresAt) {
-    return jsonResponse(
-      200,
-      { success: true, data: insightsCache.data, cached: true },
-      headers,
-    );
+  const cached = refresh ? undefined : getCached(INSIGHTS_CACHE_KEY);
+  if (cached) {
+    return jsonResponse(200, { success: true, data: cached, cached: true }, headers);
   }
 
   const data = await computeReviewInsights();
-  insightsCache = { data, expiresAt: Date.now() + INSIGHTS_TTL_MS };
+  setCached(INSIGHTS_CACHE_KEY, data, INSIGHTS_TTL_MS);
   return jsonResponse(200, { success: true, data }, headers);
 }
 
@@ -557,7 +571,7 @@ async function computeReviewInsights() {
     Review.find({ userId: { $ne: null } }).select("userId rating").lean(),
 
     // Drop-off exit-survey submissions: "[Drop-off Survey Step N] reason1, reason2 | Lainnya: text"
-    Review.find({ review: /^\[Drop-off Survey Step \d+\]/i }).select("review").lean(),
+    Review.find({ review: DROPOFF_SURVEY_PREFIX_RE }).select("review").lean(),
   ]);
 
   // --- Trend: fill gaps for last 12 weeks ---

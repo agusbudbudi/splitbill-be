@@ -517,6 +517,7 @@ export default function Reviews() {
               icon={Star}
               iconColor="text-warning"
               iconBg="bg-warning/10"
+              tooltip="Rata-rata dari ulasan biasa. Survey drop-off tidak dihitung karena menilai alur yang ditinggal, bukan aplikasinya."
             />
             <StatCard
               title="Bersedia Dihubungi"

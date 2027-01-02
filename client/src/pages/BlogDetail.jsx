@@ -5,6 +5,7 @@ import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
+import { TableKit } from "@tiptap/extension-table";
 import {
   Save,
   Globe,
@@ -29,6 +30,10 @@ import {
   Upload,
   Sparkles,
   AlertTriangle,
+  Table2,
+  Rows3,
+  Columns3,
+  Trash2,
 } from "lucide-react";
 import { Button, BackButton, Spinner, useToast, Badge } from "../components/ui";
 import { apiFetch } from "../lib/api";
@@ -156,6 +161,22 @@ function EditorToolbar({ editor }) {
       disabled: !editor.isActive("link"),
     },
     { icon: ImageIcon, title: "Tambah Gambar", action: addImage, active: false },
+    { separator: true },
+    {
+      icon: Table2,
+      title: "Sisip Tabel",
+      action: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+      active: editor.isActive("table"),
+    },
+    // Row/column/delete tools only make sense with the cursor in a table
+    ...(editor.isActive("table")
+      ? [
+          { icon: Rows3, title: "Tambah Baris", action: () => editor.chain().focus().addRowAfter().run(), active: false },
+          { icon: Columns3, title: "Tambah Kolom", action: () => editor.chain().focus().addColumnAfter().run(), active: false },
+          { icon: Trash2, title: "Hapus Baris", action: () => editor.chain().focus().deleteRow().run(), active: false },
+          { icon: Trash2, title: "Hapus Tabel", action: () => editor.chain().focus().deleteTable().run(), active: false },
+        ]
+      : []),
   ];
 
   return (
@@ -467,6 +488,9 @@ export default function BlogDetail() {
       StarterKit,
       Link.configure({ openOnClick: false }),
       Image,
+      // Without it TipTap drops <table> when an article is loaded, so saving
+      // from the editor would delete every table in the post
+      TableKit.configure({ table: { resizable: false } }),
       Placeholder.configure({
         placeholder: "Tulis konten artikel di sini...",
       }),

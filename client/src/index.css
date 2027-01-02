@@ -186,4 +186,40 @@ a {
     margin-top: 1.5rem;
     margin-bottom: 0.75rem;
   }
+
+  /* Tables: same shape as the web's .blog-content-container tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1.5rem 0;
+    font-size: 0.875rem;
+    table-layout: fixed;
+  }
+
+  th,
+  td {
+    border: 1px solid var(--border);
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    position: relative;
+  }
+
+  th {
+    background: var(--muted);
+    font-weight: 700;
+  }
+
+  th p,
+  td p {
+    margin: 0;
+  }
+
+  .selectedCell::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    pointer-events: none;
+  }
 }
